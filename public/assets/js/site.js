@@ -96,6 +96,21 @@
 
     const year = document.querySelector("[data-year]");
     if (year) year.textContent = String(new Date().getFullYear());
+
+    const track = (name, data) => {
+      if (typeof window.va === "function") window.va("event", { name, data });
+    };
+    on(document, "click", (e) => {
+      const link = e.target.closest("a");
+      if (!link) return;
+      const href = link.getAttribute("href") || "";
+      if (href.includes("play.google.com/store/apps/details")) {
+        track("play_store_click", { path: location.pathname });
+      }
+      if (link.hasAttribute("download") || /\/resources\/[^/?#]+\.(pdf|csv)(?:[?#]|$)/i.test(href)) {
+        track("resource_download", { file: href.split("/").pop() || href, path: location.pathname });
+      }
+    });
   }
 
   window.sovelliqueBind = bind;

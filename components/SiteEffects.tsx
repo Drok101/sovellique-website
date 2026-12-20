@@ -20,7 +20,7 @@ export function SiteEffects() {
       return;
     }
     const script = document.createElement("script");
-    script.src = "/assets/js/site.js?v=2";
+    script.src = "/assets/js/site.js?v=3";
     script.dataset.sovSite = "1";
     script.onload = () => run();
     document.body.appendChild(script);

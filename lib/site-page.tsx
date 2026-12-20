@@ -11,7 +11,7 @@ function readHtml(file: string) {
 }
 
 function cleanHref(value: string) {
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("#")) return value;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("#") || value.startsWith("/")) return value;
 
   const hashIndex = value.indexOf("#");
   const hash = hashIndex >= 0 ? value.slice(hashIndex) : "";
@@ -111,6 +111,56 @@ function jsonLd(file: string, html: string, canonical: string, description: stri
     });
   }
 
+  if (file === "resources/index.html") {
+    const items = [
+      { name: "Makeup inventory template", url: absoluteUrl("/resources/makeup-inventory-template") },
+      { name: "Makeup usage tracker", url: absoluteUrl("/resources/makeup-usage-tracker") },
+      { name: "Beauty wishlist template", url: absoluteUrl("/resources/beauty-wishlist-template") },
+      { name: "Self-care planner", url: absoluteUrl("/resources/self-care-planner") },
+      { name: "2027 vision board planning checklist", url: absoluteUrl("/blog/vision-board-ideas") },
+    ];
+    blocks.push({
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: textOf(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "Free resources"),
+      description,
+      url: canonical,
+      isAccessibleForFree: true,
+      mainEntity: {
+        "@type": "ItemList",
+        itemListElement: items.map((item, index) => ({
+          "@type": "ListItem",
+          position: index + 1,
+          name: item.name,
+          url: item.url,
+        })),
+      },
+    });
+  }
+
+  if (file.startsWith("resources/") && file !== "resources/index.html") {
+    const downloads = [...html.matchAll(/href="(\/resources\/[^"]+\.(?:pdf|csv))"/g)].map((match) => match[1]);
+    const unique = [...new Set(downloads)];
+    blocks.push({
+      "@context": "https://schema.org",
+      "@type": "DigitalDocument",
+      name: textOf(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? ""),
+      description,
+      url: canonical,
+      isAccessibleForFree: true,
+      publisher: {
+        "@type": "Organization",
+        name: "SOVELLIQUE",
+        logo: { "@type": "ImageObject", url: LOGO },
+      },
+      encoding: unique.map((href) => ({
+        "@type": "MediaObject",
+        contentUrl: absoluteUrl(href),
+        encodingFormat: href.endsWith(".csv") ? "text/csv" : "application/pdf",
+      })),
+    });
+  }
+
   if (isArticle(file)) {
     const headline = textOf(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "");
     const posting: Record<string, unknown> = {
@@ -130,6 +180,28 @@ function jsonLd(file: string, html: string, canonical: string, description: stri
     const modified = html.match(/<meta name="dateModified" content="(\d{4}-\d{2}-\d{2})"/)?.[1];
     if (modified) posting.dateModified = modified;
     blocks.push(posting);
+  }
+
+  if (file === "blog/vision-board-ideas/index.html" && html.includes("/resources/vision-board-2027-checklist.pdf")) {
+    blocks.push({
+      "@context": "https://schema.org",
+      "@type": "DigitalDocument",
+      name: "2027 vision board planning checklist",
+      description: "A free printable checklist for planning a 2027 vision board.",
+      url: canonical,
+      isAccessibleForFree: true,
+      encodingFormat: "application/pdf",
+      publisher: {
+        "@type": "Organization",
+        name: "SOVELLIQUE",
+        logo: { "@type": "ImageObject", url: LOGO },
+      },
+      associatedMedia: {
+        "@type": "MediaObject",
+        contentUrl: absoluteUrl("/resources/vision-board-2027-checklist.pdf"),
+        encodingFormat: "application/pdf",
+      },
+    });
   }
 
   const crumbs = html.match(/<nav class="crumbs"[\s\S]*?<\/nav>/)?.[0];
