@@ -3,7 +3,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { SiteEffects } from "@/components/SiteEffects";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://sovellique.com"),
+  metadataBase: new URL("https://www.sovellique.com"),
   icons: { icon: "/assets/img/logo.webp" },
 };
 

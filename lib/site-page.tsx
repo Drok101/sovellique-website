@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Metadata } from "next";
+import { absoluteUrl, imageDimensions } from "@/lib/seo";
+
+const LOGO = absoluteUrl("/assets/img/logo.webp");
+const dimensionCache = new Map<string, { width: number; height: number } | null>();
 
 function readHtml(file: string) {
   return fs.readFileSync(path.join(process.cwd(), "content", file), "utf8");
@@ -30,6 +34,129 @@ function canonicalPath(href: string) {
   return href.replace(/\/$/, "") || "/";
 }
 
+function isArticle(file: string) {
+  return file.startsWith("blog/") && file !== "blog/index.html";
+}
+
+function textOf(html: string) {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function readingMinutes(html: string) {
+  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "";
+  const lead = html.match(/<p class="lead">([\s\S]*?)<\/p>/)?.[1] ?? "";
+  const prose = html.match(/<article class="prose">([\s\S]*?)<\/article>/)?.[1] ?? "";
+  const words = `${textOf(h1)} ${textOf(lead)} ${textOf(prose)}`.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.round(words / 200));
+}
+
+function dimensionsFor(src: string) {
+  const clean = src.split("?")[0];
+  if (!clean.startsWith("/assets/")) return null;
+  if (dimensionCache.has(clean)) return dimensionCache.get(clean) ?? null;
+  const filePath = path.join(process.cwd(), "public", clean.replace(/^\//, ""));
+  const size = fs.existsSync(filePath) ? imageDimensions(filePath) : null;
+  dimensionCache.set(clean, size);
+  return size;
+}
+
+function enhanceImages(html: string) {
+  const mainStart = html.search(/<main/i);
+  const firstSectionEnd = html.search(/<\/section>/i);
+  return html.replace(/<img\b([^>]*?)>/gi, (_tag, attrs: string, offset: number) => {
+    const src = attrs.match(/\bsrc="([^"]*)"/)?.[1] ?? "";
+    let next = attrs;
+    const size = dimensionsFor(src.startsWith("/") ? src : cleanHref(src));
+    if (size && !/\bwidth=/.test(next)) next += ` width="${size.width}"`;
+    if (size && !/\bheight=/.test(next)) next += ` height="${size.height}"`;
+
+    const eager = offset < mainStart || (firstSectionEnd >= 0 && offset < firstSectionEnd);
+    if (!eager && !/\bloading=/.test(next)) next += ` loading="lazy"`;
+
+    return `<img${next}>`;
+  });
+}
+
+function jsonLd(file: string, html: string, canonical: string, description: string | undefined, image: string | undefined) {
+  const blocks: object[] = [];
+  if (file === "index.html") {
+    blocks.push({
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          name: "SOVELLIQUE",
+          url: absoluteUrl("/"),
+          logo: LOGO,
+        },
+        {
+          "@type": "WebSite",
+          name: "SOVELLIQUE",
+          url: absoluteUrl("/"),
+        },
+        {
+          "@type": "SoftwareApplication",
+          name: "SOVELLIQUE",
+          operatingSystem: "Android",
+          description,
+          url: absoluteUrl("/"),
+        },
+      ],
+    });
+  }
+
+  if (isArticle(file)) {
+    const headline = textOf(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "");
+    const posting: Record<string, unknown> = {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      headline,
+      description,
+      mainEntityOfPage: canonical,
+      author: { "@type": "Organization", name: "SOVELLIQUE team" },
+      publisher: {
+        "@type": "Organization",
+        name: "SOVELLIQUE",
+        logo: { "@type": "ImageObject", url: LOGO },
+      },
+    };
+    if (image) posting.image = image;
+    blocks.push(posting);
+  }
+
+  const crumbs = html.match(/<nav class="crumbs"[\s\S]*?<\/nav>/)?.[0];
+  if (crumbs) {
+    const items: { name: string; url?: string }[] = [];
+    const linkRe = /<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = linkRe.exec(crumbs))) {
+      items.push({ name: textOf(match[2]), url: absoluteUrl(cleanHref(match[1])) });
+    }
+    const current = crumbs.match(/<span>([^<]*)<\/span>\s*<\/nav>/)?.[1];
+    if (current) items.push({ name: textOf(current) });
+    if (items.length > 1) {
+      blocks.push({
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: items.map((item, index) => ({
+          "@type": "ListItem",
+          position: index + 1,
+          name: item.name,
+          ...(item.url ? { item: item.url } : {}),
+        })),
+      });
+    }
+  }
+
+  return blocks;
+}
+
 export function pageMetadata(file: string): Metadata {
   const html = readHtml(file);
   const title = html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "SOVELLIQUE";
@@ -38,18 +165,28 @@ export function pageMetadata(file: string): Metadata {
   const ogTitle = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1];
   const ogDescription = html.match(/<meta property="og:description" content="([^"]*)"/)?.[1];
   const ogImage = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1];
-  const image = ogImage ? cleanHref(ogImage) : undefined;
+  const imagePath = ogImage ? cleanHref(ogImage) : undefined;
+  const image = imagePath ? (imagePath.startsWith("http") ? imagePath : absoluteUrl(imagePath)) : undefined;
   const robots = html.match(/<meta name="robots" content="([^"]*)"/)?.[1];
+  const canonicalUrl = absoluteUrl(canonicalPath(canonical));
+  const article = isArticle(file);
 
   return {
     title: { absolute: title },
     description,
     ...(robots ? { robots } : {}),
-    alternates: { canonical: canonicalPath(canonical) },
+    alternates: { canonical: canonicalUrl },
     openGraph: {
       title: ogTitle ?? title,
       description: ogDescription ?? description,
-      type: "website",
+      url: canonicalUrl,
+      type: article ? "article" : "website",
+      images: image ? [{ url: image }] : undefined,
+    },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title: ogTitle ?? title,
+      description: ogDescription ?? description,
       images: image ? [image] : undefined,
     },
   };
@@ -57,11 +194,34 @@ export function pageMetadata(file: string): Metadata {
 
 export function SitePage({ file }: { file: string }) {
   const html = readHtml(file);
-  const body = (html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? "")
+  const description = html.match(/<meta name="description" content="([^"]*)"/)?.[1];
+  const canonical = absoluteUrl(canonicalPath(html.match(/<link rel="canonical" href="([^"]*)"/)?.[1] ?? "/"));
+  const ogImage = html.match(/<meta property="og:image" content="([^"]*)"/)?.[1];
+  const imagePath = ogImage ? cleanHref(ogImage) : undefined;
+  const image = imagePath ? absoluteUrl(imagePath) : undefined;
+  let body = (html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? "")
     .replace(/<script[\s\S]*?<\/script>/gi, (tag) => (/open-reset\.js/i.test(tag) ? tag : ""))
     .replace(/\s(href|src)=("|')([^"']+)\2/g, (_match, attr, quote, value) => {
       return ` ${attr}=${quote}${cleanHref(value)}${quote}`;
     });
 
-  return <div dangerouslySetInnerHTML={{ __html: body }} />;
+  if (isArticle(file)) {
+    body = body.replace(/\d+ min read/, `${readingMinutes(html)} min read`);
+  }
+
+  body = enhanceImages(body);
+  const structured = jsonLd(file, html, canonical, description, image);
+
+  return (
+    <>
+      {structured.map((block, index) => (
+        <script
+          key={index}
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(block).replace(/</g, "\\u003c") }}
+        />
+      ))}
+      <div dangerouslySetInnerHTML={{ __html: body }} />
+    </>
+  );
 }
