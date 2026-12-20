@@ -127,6 +127,8 @@ function jsonLd(file: string, html: string, canonical: string, description: stri
       },
     };
     if (image) posting.image = image;
+    const modified = html.match(/<meta name="dateModified" content="(\d{4}-\d{2}-\d{2})"/)?.[1];
+    if (modified) posting.dateModified = modified;
     blocks.push(posting);
   }
 

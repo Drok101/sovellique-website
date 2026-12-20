@@ -8,6 +8,17 @@ export function absoluteUrl(route: string) {
   return `${SITE}${route.startsWith("/") ? route : `/${route}`}`;
 }
 
+export function contentFile(route: string) {
+  return route === "/" ? "index.html" : `${route.replace(/^\//, "")}/index.html`;
+}
+
+export function pageDateModified(route: string) {
+  const file = path.join(process.cwd(), "content", contentFile(route));
+  if (!fs.existsSync(file)) return undefined;
+  const html = fs.readFileSync(file, "utf8");
+  return html.match(/<meta name="dateModified" content="(\d{4}-\d{2}-\d{2})"/)?.[1];
+}
+
 export function contentRoutes() {
   const root = path.join(process.cwd(), "content");
   const routes: string[] = [];
